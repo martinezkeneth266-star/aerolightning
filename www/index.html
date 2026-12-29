@@ -23,18 +23,24 @@ function hablar(texto) {
     speechSynthesis.speak(u);
   } catch (e) {}
 }
+function leerMenu() {
+  const base = { rec:{Combustible:100,'Munición':200,Misiles:4,'Cañón':6,Bombas:6,Torpedos:4,'Señuelos':3}, his:[], ruta:'Sin elegir' };
+  try { return Object.assign(base, JSON.parse(localStorage.getItem('aero_menu') || '{}')); }
+  catch (e) { return base; }
+}
 
 const SOUND_FILES = {
   motorF35: 'sonidos/sonidode-f-35.mp3',
   musicaFondo: 'sonidos/Batalla_Aeronaval.mp3',
   ambienteAeropuerto: 'sonidos/aeroport.mp3',
-  instrucciones: 'sonidos/vozinstrucciones.mp3',
+  instrucciones: 'sonidos/instructivo.mp3',
   despegue: 'sonidos/sonidodecasaenelaire.wav',
   aterrizaje: 'sonidos/aterrizaje.mp3',
   combateIniciado: 'sonidos/combateiniciado.mp3',
   contactoRadar: 'sonidos/contactoderadar.mp3',
   enemigoDetectado: 'sonidos/enemigodetectado.wav',
   objetivoIdentificado: 'sonidos/objetivoidentificado.wav',
+  objetivoEnLaMira: 'sonidos/objetivoenlamira.mp3',
   objetivoDestruido: 'sonidos/objetivodestruido-prepárateparalasiguientemision.wav',
   enemigoDestruido: 'sonidos/enemigosdestruido.wav',
   misionCompletada: 'sonidos/victoriaconfirmada-hascompletadolamision.wav',
@@ -50,7 +56,7 @@ const SOUND_FILES = {
   explosion: 'sonidos/explosión-1.mp3',
   impacto: 'sonidos/tiro.mp3',
   senuelo: 'sonidos/bomba.mp3',
-  bombardeo: 'sonidos/sonidodebombardeo.mp3',
+  bombardero: 'sonidos/bombardero.mp3',
   torpedo: 'sonidos/sonidodetorpedoimpactandoenelobjetivo.mp3'
 };
 
@@ -180,7 +186,7 @@ class Targeting {
       const vol = Math.max(0.3, 1 - t.distancia / 500);
       this.audio.effect('contactoRadar', vol, pan);
       const al = Math.abs(t.angulo) <= this.TOL;
-      if (al && !this.aligned) { this.audio.announce('objetivoIdentificado'); this.haptics.ligera(); }
+      if (al && !this.aligned) { this.audio.announce('objetivoEnLaMira'); this.haptics.ligera(); }
       this.aligned = al;
       this.timer = setTimeout(tick, 150 + Math.min(t.distancia / 500, 1) * 1050);
     };
@@ -189,16 +195,27 @@ class Targeting {
   stopPulse() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } }
 }
 
-window.addEventListener('DOMContentLoaded', async () => {
+window.addEventListener('DOMContentLoaded', () => {
   vibrar(150);
   try {
     const audio = new AudioManager();
     try { audio.modoBocina = localStorage.getItem('aerolightning_bocina') !== '0'; } catch (e) {}
     const haptics = new Haptics();
     const targeting = new Targeting(audio, haptics);
-    const avion = { heading:0, altitud:50, velocidad:1, municion:20, recargando:false,
-      misiles:4, canon:6, bombas:4, torpedos:3, senuelos:3,
-      vida:100, combustible:100, avisoCombustible:false, ultimaManiobra:0 };
+    const menu = leerMenu();
+    const avion = { heading:0, altitud:50, velocidad:1,
+      municion: menu.rec['Munición'], recargando:false,
+      misiles: menu.rec.Misiles, canon: menu.rec['Cañón'],
+      bombas: menu.rec.Bombas, torpedos: menu.rec.Torpedos, senuelos: menu.rec['Señuelos'],
+      vida:100, combustible: menu.rec.Combustible, avisoCombustible:false, ultimaManiobra:0 };
+
+    function sincronizarRecursos() {
+      const m = leerMenu();
+      m.rec = { Combustible: Math.round(avion.combustible), 'Munición': avion.municion,
+        Misiles: avion.misiles, 'Cañón': avion.canon, Bombas: avion.bombas,
+        Torpedos: avion.torpedos, 'Señuelos': avion.senuelos };
+      try { localStorage.setItem('aero_menu', JSON.stringify(m)); } catch (e) {}
+    }
 
     const MISIONES = [
       { nombre:'Misión 1. Cazas enemigos', meta:8 },
@@ -230,8 +247,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
 
     function actualizarDefensa() {
-      if (avion.velocidad <= 0.5) distanciaObjetivo += 30;        // retirada
-      else distanciaObjetivo -= avion.velocidad * 16;              // avance lento
+      if (avion.velocidad <= 0.5) distanciaObjetivo += 30;
+      else distanciaObjetivo -= avion.velocidad * 16;
       distanciaObjetivo = Math.max(120, Math.min(1100, distanciaObjetivo));
       const senueloActivo = Date.now() < senueloHasta;
       const nuevas = {
@@ -267,7 +284,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
 
     function terminarMision(gano) {
-      targeting.stopPulse(); audio.stopEngine();
+      targeting.stopPulse(); audio.stopEngine(); sincronizarRecursos();
       if (bajas > record) localStorage.setItem('aerolightning_record', String(bajas));
       const esperar = () => {
         if (audio.busy || audio.queue.length) { setTimeout(esperar, 300); return; }
@@ -338,7 +355,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       bomba() {
         if (!enCombate()) return;
         if (avion.bombas <= 0) { audio.effect('sinMunicion'); hablar('Sin bombas'); return; }
-        avion.bombas--; audio.effect('bombardeo'); haptics.fuerte(); registrarManiobra();
+        avion.bombas--; audio.effect('bombardero'); haptics.fuerte(); registrarManiobra();
         const t = targeting.current();
         if (t && (targeting.isAligned() || t.tipo === 'barco' || t.tipo === 'base'))
           setTimeout(() => impactar(t.id, 6), 700);
@@ -364,7 +381,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       recargar() {
         if (!enCombate() || avion.recargando) return;
         avion.recargando = true; audio.effect('recarga');
-        setTimeout(() => { avion.municion = 20; avion.recargando = false; }, 900);
+        setTimeout(() => { avion.municion = 200; avion.recargando = false; }, 900);
       },
       cambiarObjetivo() { if (enCombate()) targeting.cycle(); },
       alternarBocina() { audio.alternarBocina(); haptics.media(); }
@@ -405,7 +422,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         if (this.lpDone) return;
         const dx = this.lx - this.sx, dy = this.ly - this.sy;
         const dist = Math.sqrt(dx * dx + dy * dy);
-
         if (estado === 'esperando') {
           if (dist >= 40 && Math.abs(dx) > Math.abs(dy)) {
             mision = Math.max(0, Math.min(3, mision + (dx > 0 ? 1 : -1)));
@@ -416,7 +432,6 @@ window.addEventListener('DOMContentLoaded', async () => {
           }
           return;
         }
-
         if (dist < 40) {
           if (this.max >= 4) { acciones.senuelo(); return; }
           if (this.max === 3) { acciones.canon(); return; }
@@ -450,7 +465,8 @@ window.addEventListener('DOMContentLoaded', async () => {
       generarAmenazasTierra();
       distanciaObjetivo = 1000;
       Object.keys(capas).forEach(k => capas[k] = false);
-      hablar(MISIONES[mision].nombre);
+      const ruta = leerMenu().ruta;
+      hablar(MISIONES[mision].nombre + (ruta && ruta !== 'Sin elegir' ? '. Ruta: ' + ruta : ''));
       audio.announce('despegue'); audio.startEngine(); audio.startMusic();
       setTimeout(() => { estado = 'combate'; audio.announce('combateIniciado'); oleadas(); }, 3000);
     }
@@ -458,7 +474,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     function aterrizarYReabastecer() {
       estado = 'aterrizado'; targeting.limpiar(); audio.stopEngine();
       avion.combustible = 100; avion.avisoCombustible = false; avion.altitud = 0;
-      avion.bombas = 4; avion.torpedos = 3; avion.senuelos = 3; avion.misiles = 4;
+      avion.bombas = 6; avion.torpedos = 4; avion.senuelos = 3; avion.misiles = 4;
+      avion.canon = 6; avion.municion = 200;
+      sincronizarRecursos();
       audio.announce('aterrizaje'); audio.effect('recarga'); haptics.media();
     }
     function despegarDeNuevo() {
@@ -510,14 +528,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       setInterval(() => {
         if (!enCombate()) return;
         actualizarDefensa();
-
+        sincronizarRecursos();
         avion.combustible = Math.max(0, avion.combustible - (0.25 + avion.velocidad * 0.2));
         if (avion.combustible <= 20 && !avion.avisoCombustible) {
           avion.avisoCombustible = true; haptics.media();
           setTimeout(() => haptics.media(), 300);
         }
         if (avion.combustible <= 0) { derrota(); return; }
-
         const velocidadOleada = 1 + oleada * 0.1;
         targeting.enemies.slice().forEach(e => {
           if (e.tipo !== 'barco' && e.tipo !== 'base')
@@ -571,18 +588,95 @@ window.addEventListener('DOMContentLoaded', async () => {
       programarFuegoTierra();
     }
 
-    await audio.loadAll();
-    vibrar(150);
     new Gestos(document.body);
-    introHandle = audio.play('instrucciones', { bus: 'voice' });
-    estado = 'esperando';
-    vibrar(400);
-    const introDur = (introHandle && introHandle.source.buffer) ? introHandle.source.buffer.duration * 1000 : 0;
-    setTimeout(() => { if (estado === 'esperando') { audio.startAeropuerto(); anunciarMision(); } }, introDur);
+    let arrancado = false;
+    window.iniciarAero = async () => {
+      if (arrancado) return;
+      arrancado = true;
+      audio.resume();
+      await audio.loadAll();
+      vibrar(150);
+      introHandle = audio.play('instrucciones', { bus: 'voice' });
+      estado = 'esperando';
+      vibrar(400);
+      const introDur = (introHandle && introHandle.source.buffer) ? introHandle.source.buffer.duration * 1000 : 0;
+      setTimeout(() => { if (estado === 'esperando') { audio.startAeropuerto(); anunciarMision(); } }, introDur);
+    };
   } catch (e) {
     vibrar(3000);
   }
 });
+</script>
+
+<div id="mz" style="position:fixed;inset:0;overflow:auto;background:#000;color:#fff;font:22px sans-serif;padding:16px;z-index:99;touch-action:pan-y"></div>
+<script>
+(function(){
+const z=document.getElementById('mz');
+['touchstart','touchmove','touchend','touchcancel'].forEach(t=>z.addEventListener(t,e=>e.stopPropagation()));
+const MAX={Combustible:100,'Munición':200,Misiles:4,'Cañón':6,Bombas:6,Torpedos:4,'Señuelos':3};
+let D={rec:Object.assign({},MAX),his:[],ruta:'Sin elegir'};
+try{Object.assign(D,JSON.parse(localStorage.getItem('aero_menu')||'{}'));}catch(e){}
+const guardar=()=>{try{localStorage.setItem('aero_menu',JSON.stringify(D));}catch(e){}};
+const el=(tag,txt,padre)=>{const n=document.createElement(tag);n.textContent=txt;padre.appendChild(n);return n;};
+const boton=(txt,fn,padre)=>{const b=el('button',txt,padre);b.style.cssText='display:block;width:100%;font-size:22px;padding:14px;margin:6px 0';b.onclick=fn;return b;};
+const seccion=(txt,padre)=>{const d=el('details','',padre);const s=el('summary',txt,d);s.style.padding='14px';return d;};
+el('h1','AeroLightning, menú principal',z);
+const aviso=el('p','',z);aviso.setAttribute('aria-live','assertive');
+const decir=t=>{aviso.textContent='';setTimeout(()=>aviso.textContent=t,100);};
+boton('Jugar. Antes, desactiva el lector de pantalla',()=>{
+ D.his.unshift(new Date().toLocaleDateString('es')+', ruta: '+D.ruta);
+ D.his=D.his.slice(0,20);guardar();z.style.display='none';
+ if(window.iniciarAero)window.iniciarAero();
+},z);
+const h=seccion('Historial de salidas',z),hl=el('div','',h);
+h.ontoggle=()=>{hl.textContent='';(D.his.length?D.his:['Todavía no hay salidas']).forEach(x=>el('p',x,hl));};
+const r=seccion('Recursos',z),t=seccion('Taller',z),botones={};
+for(const k in MAX){
+ botones[k]=boton('',()=>{D.rec[k]=MAX[k];guardar();pintar();decir(k+' al máximo');},r);
+}
+function pintar(){for(const k in MAX)botones[k].textContent='Recargar '+k+': '+D.rec[k]+' de '+MAX[k];}
+pintar();
+boton('Recargar todo',()=>{D.rec=Object.assign({},MAX);guardar();pintar();decir('F-35 cargado por completo');},t);
+boton('Revisar el avión',()=>decir('Ruta: '+D.ruta+'. Casco, motores y radar listos'),t);
+const M={
+'África':{
+'Norte':'Argelia|Egipto|Libia|Marruecos|Sudán|Túnez',
+'Occidental':'Benín|Burkina Faso|Cabo Verde|Costa de Marfil|Gambia|Ghana|Guinea|Guinea-Bisáu|Liberia|Malí|Mauritania|Níger|Nigeria|Senegal|Sierra Leona|Togo',
+'Central':'Angola|Camerún|Chad|Congo|República Democrática del Congo|Gabón|Guinea Ecuatorial|República Centroafricana|Santo Tomé y Príncipe',
+'Oriental':'Burundi|Comoras|Eritrea|Etiopía|Kenia|Madagascar|Malaui|Mauricio|Mozambique|Ruanda|Seychelles|Somalia|Sudán del Sur|Tanzania|Uganda|Yibuti|Zambia|Zimbabue',
+'Austral':'Botsuana|Esuatini|Lesoto|Namibia|Sudáfrica'},
+'América':{
+'Norte':'Canadá|Estados Unidos|México|Groenlandia|Bermudas',
+'Centroamérica':'Belice|Costa Rica|El Salvador|Guatemala|Honduras|Nicaragua|Panamá',
+'Caribe':'Antigua y Barbuda|Bahamas|Barbados|Cuba|Dominica|Granada|Haití|Jamaica|Puerto Rico|República Dominicana|San Cristóbal y Nieves|San Vicente y las Granadinas|Santa Lucía|Trinidad y Tobago|Islas Caimán|Archipiélago de San Andrés',
+'Sur':'Argentina|Bolivia|Brasil|Chile|Colombia|Ecuador|Guyana|Paraguay|Perú|Surinam|Uruguay|Venezuela|Islas Galápagos|Islas Malvinas'},
+'Asia':{
+'Occidental':'Arabia Saudita|Armenia|Azerbaiyán|Baréin|Catar|Chipre|Emiratos Árabes Unidos|Georgia|Irak|Irán|Israel|Jordania|Kuwait|Líbano|Omán|Palestina|Siria|Turquía|Yemen',
+'Central':'Kazajistán|Kirguistán|Tayikistán|Turkmenistán|Uzbekistán',
+'Sur':'Afganistán|Bangladés|Bután|India|Maldivas|Nepal|Pakistán|Sri Lanka',
+'Oriental':'China|Corea del Norte|Corea del Sur|Japón|Mongolia|Taiwán',
+'Sudeste':'Birmania|Brunéi|Camboya|Filipinas|Indonesia|Laos|Malasia|Singapur|Tailandia|Timor Oriental|Vietnam'},
+'Europa':{
+'Norte':'Dinamarca|Estonia|Finlandia|Irlanda|Islandia|Letonia|Lituania|Noruega|Reino Unido|Suecia|Islas Feroe',
+'Occidental':'Alemania|Austria|Bélgica|Francia|Liechtenstein|Luxemburgo|Mónaco|Países Bajos|Suiza',
+'Sur':'Albania|Andorra|Bosnia y Herzegovina|Croacia|Eslovenia|España|Grecia|Italia|Macedonia del Norte|Malta|Montenegro|Portugal|San Marino|Serbia|Vaticano|Islas Canarias|Islas Baleares|Azores',
+'Oriental':'Bielorrusia|Bulgaria|República Checa|Eslovaquia|Hungría|Moldavia|Polonia|Rumania|Rusia|Ucrania'},
+'Oceanía':{
+'Australasia':'Australia|Nueva Zelanda',
+'Melanesia':'Fiyi|Papúa Nueva Guinea|Islas Salomón|Vanuatu|Nueva Caledonia',
+'Micronesia':'Kiribati|Islas Marshall|Micronesia|Nauru|Palaos|Guam',
+'Polinesia':'Samoa|Tonga|Tuvalu|Polinesia Francesa|Islas Cook|Hawái'},
+'Antártida':{'Zona polar':'Península Antártica|Islas Shetland del Sur'}
+};
+const mapas=seccion('Mapas',z);
+for(const c in M){
+ const dc=seccion('Continente: '+c,mapas);
+ for(const g in M[c]){
+  const dg=seccion('Región: '+g,dc);
+  M[c][g].split('|').forEach(p=>boton(p,()=>{D.ruta=p+', '+c;guardar();decir('Ruta elegida: '+p);},dg));
+ }
+}
+})();
 </script>
 </body>
 </html>
