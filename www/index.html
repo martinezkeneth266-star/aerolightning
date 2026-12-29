@@ -2,217 +2,587 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <title>AeroLightning</title>
-<style>
-html,body{margin:0;height:100%;background:#000;color:#fff;font:22px sans-serif;overflow:hidden;touch-action:none;user-select:none}
-#p{height:100%;display:flex;align-items:center;justify-content:center;text-align:center}
-</style>
 </head>
-<body>
-<div id="p">AeroLightning. Toca para comenzar.</div>
+<body style="margin:0;padding:0;background:#000;touch-action:none;">
+<div style="width:100vw;height:100vh;"></div>
 <script>
-'use strict';
-const R={victoria:'victoriaconfirmada-hascompletadolamision.wav',torreta:'Torreta.mp3',motor:'sonidode-f-35.mp3',despegue:'sonidodecasaenelaire.wav',recarga:'recargapistola.mp3',ametra:'perestrelka.mp3',ident:'objetivoidentificado.wav',sinBala:'nosalelabala.mp3',musica:'Batalla_Aeronaval.mp3',misil:'misil.mp3',explosion:'explosión-1.mp3',destruido:'enemigosdestruido.wav',detectado:'enemigodetectado.wav',emergencia:'emergencia.wav',disparo:'Disparo.mp3',radar:'contactoderadar.mp3',combate:'combateiniciado.mp3',bloqueo:'big-alarm-2.mp3',sam:'bateriademisilesantiaereos.mp3',aterrizaje:'aterrizaje.mp3',aeropuerto:'aeropuerto.mp3',intro:'vozinstrucciones.mp3',senuelo:'bomba.mp3',torpedo:'sonidodetorpedoimpactandoenelobjetivo.mp3',bombardeo:'sonidodebombardeo.mp3',m1:'mision1.mp3',m2:'mision2.mp3',m3:'mision3.mp3',m4:'mision4.mp3'};
-const A={},P={};let ctx;
-function crear(){
- ctx=new (window.AudioContext||window.webkitAudioContext)();
- for(const k in R){
-  const a=new Audio(R[k]);a.preload='auto';A[k]=a;
-  try{const s=ctx.createMediaElementSource(a),p=ctx.createStereoPanner();s.connect(p);p.connect(ctx.destination);P[k]=p;}catch(e){}
- }
+function vibrar(ms) {
+  try {
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics) {
+      window.Capacitor.Plugins.Haptics.vibrate({ duration: ms });
+    } else if (navigator.vibrate) navigator.vibrate(ms);
+  } catch (e) {}
 }
-function son(k,pan=0,vol=1,loop=false){
- const a=A[k];if(P[k])P[k].pan.value=pan;
- a.volume=vol;a.loop=loop;a.currentTime=0;a.play().catch(()=>{});
+function hablar(texto) {
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'es-ES'; u.rate = 0.95;
+    speechSynthesis.speak(u);
+  } catch (e) {}
 }
-const parar=(...k)=>k.forEach(x=>A[x].pause());
-function vib(n=1,ms=80){
- for(let i=0;i<n;i++)setTimeout(()=>{
-  const H=window.Capacitor?.Plugins?.Haptics;
-  if(H)H.vibrate({duration:ms});else navigator.vibrate?.(ms);
- },i*(ms+150));
-}
-const ver=t=>document.getElementById('p').textContent=t;
-const NOM=['Derribar 3 cazas','Hundir el barco','Reconocimiento','Destruir la base'];
-let abiertas=1,mejor=[0,0,0,0];
-try{const g=JSON.parse(localStorage.getItem('aero2'));if(g){abiertas=g.a;mejor=g.m;}}catch(e){}
-let estado='inicio',mis=0,J,reloj,fin=0;
 
-function menu(){
- estado='menu';parar('motor','musica','intro');
- son('aeropuerto',0,.3,true);anunciar();
+const SOUND_FILES = {
+  motorF35: 'sonidos/sonidode-f-35.mp3',
+  musicaFondo: 'sonidos/Batalla_Aeronaval.mp3',
+  ambienteAeropuerto: 'sonidos/aeroport.mp3',
+  instrucciones: 'sonidos/vozinstrucciones.mp3',
+  despegue: 'sonidos/sonidodecasaenelaire.wav',
+  aterrizaje: 'sonidos/aterrizaje.mp3',
+  combateIniciado: 'sonidos/combateiniciado.mp3',
+  contactoRadar: 'sonidos/contactoderadar.mp3',
+  enemigoDetectado: 'sonidos/enemigodetectado.wav',
+  objetivoIdentificado: 'sonidos/objetivoidentificado.wav',
+  objetivoDestruido: 'sonidos/objetivodestruido-prepárateparalasiguientemision.wav',
+  enemigoDestruido: 'sonidos/enemigosdestruido.wav',
+  misionCompletada: 'sonidos/victoriaconfirmada-hascompletadolamision.wav',
+  bloqueado: 'sonidos/big-alarm-2.mp3',
+  emergencia: 'sonidos/emergencia.wav',
+  disparoAmetralladora: 'sonidos/perestrelka.mp3',
+  disparoEnemigo: 'sonidos/Disparo.mp3',
+  recarga: 'sonidos/recargapistola.mp3',
+  sinMunicion: 'sonidos/nosalelabala.mp3',
+  misil: 'sonidos/misil.mp3',
+  bateriaAntiaerea: 'sonidos/bateriademisilesantiaereos.mp3',
+  torreta: 'sonidos/Torreta.mp3',
+  explosion: 'sonidos/explosión-1.mp3',
+  impacto: 'sonidos/tiro.mp3',
+  senuelo: 'sonidos/bomba.mp3',
+  bombardeo: 'sonidos/sonidodebombardeo.mp3',
+  torpedo: 'sonidos/sonidodetorpedoimpactandoenelobjetivo.mp3'
+};
+
+class AudioManager {
+  constructor() {
+    this.buffers = {}; this.loops = {}; this.queue = []; this.busy = false;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination);
+    this.sfxBus = this.ctx.createGain(); this.sfxBus.connect(this.master);
+    this.voiceBus = this.ctx.createGain(); this.voiceBus.gain.value = 1.4; this.voiceBus.connect(this.master);
+    this.modoBocina = true; this.ultimoCue = { izq: 0, der: 0, fre: 0 };
+  }
+  async loadAll() {
+    await Promise.all(Object.entries(SOUND_FILES).map(async ([k, url]) => {
+      try {
+        const r = await fetch(encodeURI(url));
+        if (!r.ok) throw new Error('no encontrado');
+        this.buffers[k] = await this.ctx.decodeAudioData(await r.arrayBuffer());
+      } catch (e) { console.warn('No cargó: ' + k); }
+    }));
+  }
+  resume() { if (this.ctx.state === 'suspended') this.ctx.resume(); }
+  play(k, o = {}) {
+    const b = this.buffers[k]; if (!b) return null;
+    const s = this.ctx.createBufferSource(); s.buffer = b; s.loop = !!o.loop;
+    const g = this.ctx.createGain(); g.gain.value = o.volume === undefined ? 1 : o.volume;
+    const p = this.ctx.createStereoPanner(); p.pan.value = o.pan || 0;
+    const bus = o.bus === 'voice' ? this.voiceBus : this.sfxBus;
+    if (o.lejania > 0) {
+      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass';
+      f.frequency.value = 12000 - Math.min(1, o.lejania) * 10500;
+      s.connect(p).connect(f).connect(g).connect(bus);
+    } else s.connect(p).connect(g).connect(bus);
+    s.start(0); return { source: s, gain: g };
+  }
+  effect(k, volume = 1, pan = 0, lejania = 0) { this.play(k, { volume, pan, lejania, bus: 'sfx' }); }
+  tono(freq, inicio, dur, vol) {
+    const t0 = this.ctx.currentTime + inicio;
+    const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+    osc.type = 'square'; osc.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    g.gain.setValueAtTime(vol, t0 + dur - 0.02);
+    g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g).connect(this.voiceBus); osc.start(t0); osc.stop(t0 + dur + 0.02);
+  }
+  cueDireccion(lado) {
+    if (!this.modoBocina) return;
+    const ahora = Date.now();
+    if (ahora - this.ultimoCue[lado] < 1200) return;
+    this.ultimoCue[lado] = ahora;
+    if (lado === 'izq') { this.tono(260,0,0.09,0.28); this.tono(260,0.16,0.09,0.28); }
+    else if (lado === 'der') { this.tono(1000,0,0.07,0.22); this.tono(1000,0.12,0.07,0.22); this.tono(1000,0.24,0.07,0.22); }
+    else this.tono(600,0,0.3,0.25);
+  }
+  alternarBocina() {
+    this.modoBocina = !this.modoBocina;
+    try { localStorage.setItem('aerolightning_bocina', this.modoBocina ? '1' : '0'); } catch (e) {}
+    if (this.modoBocina) { this.tono(520,0,0.12,0.3); this.tono(800,0.16,0.16,0.3); }
+    else { this.tono(800,0,0.12,0.3); this.tono(520,0.16,0.16,0.3); }
+    return this.modoBocina;
+  }
+  startEngine() { if (!this.loops.motor) this.loops.motor = this.play('motorF35', { volume: 0.7, loop: true }); }
+  stopEngine() { if (this.loops.motor) { try { this.loops.motor.source.stop(); } catch (e) {} delete this.loops.motor; } }
+  startMusic() { if (!this.loops.musica) this.loops.musica = this.play('musicaFondo', { volume: 0.06, loop: true }); }
+  startAeropuerto() { if (!this.loops.aeropuerto) this.loops.aeropuerto = this.play('ambienteAeropuerto', { volume: 0.5, loop: true }); }
+  stopAeropuerto() { if (this.loops.aeropuerto) { try { this.loops.aeropuerto.source.stop(); } catch (e) {} delete this.loops.aeropuerto; } }
+  announce(k) { this.queue.push(k); this.next(); }
+  next() {
+    if (this.busy || !this.queue.length) return;
+    this.busy = true;
+    const now = this.ctx.currentTime;
+    this.sfxBus.gain.cancelScheduledValues(now);
+    this.sfxBus.gain.setValueAtTime(this.sfxBus.gain.value, now);
+    this.sfxBus.gain.linearRampToValueAtTime(0.22, now + 0.15);
+    const h = this.play(this.queue.shift(), { bus: 'voice' });
+    const ms = h ? h.source.buffer.duration * 1000 : 300;
+    setTimeout(() => {
+      const n2 = this.ctx.currentTime;
+      this.sfxBus.gain.cancelScheduledValues(n2);
+      this.sfxBus.gain.setValueAtTime(this.sfxBus.gain.value, n2);
+      this.sfxBus.gain.linearRampToValueAtTime(1, n2 + 0.3);
+      this.busy = false; this.next();
+    }, ms);
+  }
 }
-function anunciar(){
- const libre=mis<abiertas;
- parar('m1','m2','m3','m4');
- ver(NOM[mis]+(libre?'. Toca para despegar. Mejor: '+mejor[mis]:'. Bloqueada'));
- vib(mis+1);
- if(!libre)son('sinBala');
- son('m'+(mis+1));
+
+class Haptics {
+  constructor() { this.h = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics) || null; }
+  async ligera() { try { if (this.h) await this.h.impact({ style: 'LIGHT' }); else vibrar(40); } catch (e) {} }
+  async media() { try { if (this.h) await this.h.impact({ style: 'MEDIUM' }); else vibrar(90); } catch (e) {} }
+  async fuerte() { try { if (this.h) await this.h.impact({ style: 'HEAVY' }); else vibrar(180); } catch (e) {} }
+  async emergencia() {
+    try {
+      if (!this.h) { vibrar(600); return; }
+      for (let i = 0; i < 3; i++) { await this.h.vibrate({ duration: 200 }); await new Promise(r => setTimeout(r, 150)); }
+    } catch (e) {}
+  }
 }
-function despegar(){
- estado='vuelo';parar('aeropuerto','m1','m2','m3','m4');
- J={d:0,dir:1,vel:2,alt:1,vida:100,fuel:100,capa:0,am:null,esp:6,en:null,jam:0,misiles:4,canon:6,sen:3,cazas:0,barco:0,ids:0,bombas:0,kills:0,persigue:0,arma:0};
- son('despegue');son('motor',0,.4,true);son('musica',0,.08,true);
- motor();clearInterval(reloj);reloj=setInterval(tick,500);
+
+class Targeting {
+  constructor(audio, haptics) {
+    this.audio = audio; this.haptics = haptics;
+    this.enemies = []; this.lockedId = null; this.timer = null; this.aligned = false; this.TOL = 8;
+  }
+  add(e) { this.enemies.push(e); this.audio.announce('enemigoDetectado'); if (this.lockedId === null) this.choose(); }
+  remove(id) { this.enemies = this.enemies.filter(e => e.id !== id); if (this.lockedId === id) { this.lockedId = null; this.choose(); } }
+  limpiar() { this.enemies = []; this.lockedId = null; this.aligned = false; this.stopPulse(); }
+  choose() {
+    if (!this.enemies.length) { this.lockedId = null; this.stopPulse(); return; }
+    const o = [...this.enemies].sort((a,b) => b.peligro - a.peligro || a.distancia - b.distancia);
+    this.lockedId = o[0].id; this.audio.announce('objetivoIdentificado'); this.startPulse();
+  }
+  cycle() {
+    if (this.enemies.length < 2) return;
+    const i = this.enemies.findIndex(e => e.id === this.lockedId);
+    this.lockedId = this.enemies[(i + 1) % this.enemies.length].id;
+    this.haptics.media(); this.audio.announce('objetivoIdentificado');
+  }
+  current() { return this.enemies.find(e => e.id === this.lockedId) || null; }
+  isAligned() { const t = this.current(); return !!t && Math.abs(t.angulo) <= this.TOL; }
+  startPulse() {
+    this.stopPulse();
+    const tick = () => {
+      const t = this.current(); if (!t) return;
+      const pan = Math.max(-1, Math.min(1, t.angulo / 90));
+      const vol = Math.max(0.3, 1 - t.distancia / 500);
+      this.audio.effect('contactoRadar', vol, pan);
+      const al = Math.abs(t.angulo) <= this.TOL;
+      if (al && !this.aligned) { this.audio.announce('objetivoIdentificado'); this.haptics.ligera(); }
+      this.aligned = al;
+      this.timer = setTimeout(tick, 150 + Math.min(t.distancia / 500, 1) * 1050);
+    };
+    tick();
+  }
+  stopPulse() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } }
 }
-function motor(){
- const a=A.motor;a.preservesPitch=false;
- a.playbackRate=[0,.8,1,1.3][J.vel];a.volume=[0,.2,.4,.6][J.vel];
-}
-function capaDe(d){return d>=80?4:d>=55?3:d>=30?2:d>=10?1:0;}
-function tick(){
- if(estado!=='vuelo')return;
- J.d=Math.max(0,Math.min(100,J.d+J.dir*[0,.2,.35,.55][J.vel]));
- J.fuel-=[0,.08,.15,.3][J.vel];
- if(J.fuel<=0)return acabar(false);
- if(J.fuel<20&&!J.avisoF){J.avisoF=1;son('emergencia');vib(4);}
- const c=J.dir>0?capaDe(J.d):Math.min(J.capa,capaDe(J.d));
- if(c!==J.capa){
-  if(c>J.capa){son(['','radar','detectado','combate','detectado'][c]);vib(c);}
-  J.capa=c;
- }
- if(J.jam>0)J.jam-=.5;
- if(J.persigue>0)J.persigue-=.5;
- if(mis===1&&J.d>=45&&!J.visto){J.visto=1;son('ident');}
- if(mis===2&&J.ids<3&&J.d>=[40,70,90][J.ids]){J.ids++;son('ident');vib(2);}
- if(mis===2&&J.ids===3&&J.d<=0)return acabar(true);
- if(J.d<=0&&J.alt===0&&!J.suelo){J.suelo=1;son('aterrizaje');J.fuel=100;J.avisoF=0;J.canon=6;J.misiles=4;}
- if(J.am){
-  J.am.t-=.5;
-  if(J.am.t<=0)impacto();
- }else if((J.esp-=.5)<=0)amenazar();
-}
-function amenazar(){
- let tipo=null;const libre=J.jam<=0;
- if(J.dir>0){
-  if(J.capa===2&&libre)tipo='sam';
-  if(J.capa===3&&libre)tipo='caza';
-  if(J.capa===4)tipo='torreta';
- }else if(J.persigue>0&&libre)tipo='caza';
- J.esp=7;if(!tipo)return;
- const lado=Math.random()<.5?-1:1;
- J.am={tipo,lado,t:4.5};
- if(tipo==='sam')son('sam',lado);
- if(tipo==='caza'){son('bloqueo',lado,.8);if(!J.en){J.en={hp:100,lado};son('ident',lado);}}
- if(tipo==='torreta'){son('torreta',lado);if(!J.en)J.en={hp:60,lado,tierra:1};}
- vib(lado<0?1:2,150);
-}
-function impacto(){
- const t=J.am.tipo;J.am=null;parar('bloqueo','sam','torreta');
- J.vida-=t==='torreta'?12:25;
- son('explosion');vib(1,400);
- if(J.vida<=0)return acabar(false);
- if(J.vida<=40)son('emergencia');
-}
-function esquivar(lado){
- if(J.am&&J.am.lado===-lado){J.am=null;parar('bloqueo','sam','torreta');vib(1,40);J.esp=6;}
-}
-function danar(n){
- if(!J.en)return;
- J.en.hp-=n;
- if(J.en.hp<=0){
-  if(!J.en.tierra)J.cazas++;
-  J.en=null;J.am=null;J.kills++;parar('bloqueo','torreta');
-  son('explosion');son('destruido');
-  if(mis===0&&J.cazas>=3)acabar(true);
- }
-}
-function disparar(n){
- if(estado!=='vuelo'||Date.now()<J.arma)return;
- if(n===1){J.arma=Date.now()+300;son('ametra',0,.6);if(Math.random()<.7)danar(20);}
- if(n===2){
-  if(!J.misiles)return son('sinBala');
-  J.misiles--;J.arma=Date.now()+1500;son('misil');
-  if(J.en)setTimeout(()=>{if(estado==='vuelo')danar(100);},1200);
- }
- if(n===3){
-  if(!J.canon)return son('sinBala');
-  J.canon--;J.arma=Date.now()+900;son('disparo');vib(1,250);danar(60);
- }
- if(n===4){
-  if(!J.sen)return son('sinBala');
-  J.sen--;J.arma=Date.now()+1000;son('senuelo');vib(2);
-  setTimeout(()=>{
-   if(estado!=='vuelo')return;
-   J.jam=12;J.persigue=0;vib(1,300);
-   if(J.am&&J.am.tipo!=='torreta'){J.am=null;parar('bloqueo','sam');}
-  },3000);
- }
-}
-function mantener(n){
- if(estado!=='vuelo')return;
- if(n===1&&mis===3&&J.d>=88){
-  vib(1,200);son('bombardeo');J.bombas++;
-  if(J.bombas>=3)acabar(true);
- }else if(n===2&&mis===1&&J.d>=40&&J.d<=60){
-  vib(1,200);son('torpedo');J.barco++;
-  if(J.barco>=2)acabar(true);
- }else son('sinBala');
-}
-function deslizar(n,dx,dy){
- const h=Math.abs(dx)>Math.abs(dy);
- if(estado==='menu'&&h){mis=(mis+(dx>0?1:3))%4;anunciar();return;}
- if(estado!=='vuelo')return;
- if(n===1&&h){const l=dx>0?1:-1;son('despegue',l,.5);vib(1,50);esquivar(l);}
- else if(n===1){
-  J.alt=Math.max(0,Math.min(2,J.alt+(dy<0?1:-1)));if(J.alt)J.suelo=0;
-  vib(dy<0?2:1,50);
-  if(J.am&&J.am.tipo==='sam'){J.am=null;parar('sam');J.esp=6;}
- }else if(n===2&&!h){
-  J.vel=Math.max(1,Math.min(3,J.vel+(dy<0?1:-1)));motor();vib(J.vel,50);
- }else if(n===2){
-  if(J.en){son('ident',J.en.lado);}else son('sinBala');
- }else if(n===3&&dy>0){
-  J.dir*=-1;son('radar');vib(3,50);
-  if(J.dir<0&&J.capa>=3)J.persigue=12;
- }
-}
-function tocar(n){
- if(estado==='inicio'){crear();ctx.resume();estado='intro';son('intro');A.intro.onended=()=>{if(estado==='intro')menu();};ver('Instrucciones. Toca para saltar.');}
- else if(estado==='intro')menu();
- else if(estado==='menu'){mis<abiertas?despegar():anunciar();}
- else if(estado==='vuelo')disparar(n);
- else if(estado==='fin'&&Date.now()>fin)menu();
-}
-function acabar(gana){
- estado='fin';clearInterval(reloj);
- for(const k in A)A[k].pause();
- let pts=J.kills*100;
- if(gana){
-  pts+=1000+J.vida*10+Math.round(J.fuel)*5;
-  mejor[mis]=Math.max(mejor[mis],pts);
-  abiertas=Math.max(abiertas,Math.min(4,mis+2));
-  try{localStorage.setItem('aero2',JSON.stringify({a:abiertas,m:mejor}));}catch(e){}
-  son('victoria');vib(3,200);fin=Date.now()+6000;
- }else{son('explosion');son('emergencia');vib(2,500);fin=Date.now()+4000;}
- ver((gana?'Misión cumplida. ':'Derribado. ')+'Puntos: '+pts+'. Toca para volver.');
-}
-let max=0,x0=0,y0=0,dx=0,dy=0,t0=0,id=null,largo=null,hecho=false;
-addEventListener('touchstart',e=>{
- e.preventDefault();
- if(!max){const t=e.changedTouches[0];id=t.identifier;x0=t.clientX;y0=t.clientY;dx=dy=0;t0=Date.now();hecho=false;}
- max=Math.max(max,e.touches.length);
- clearTimeout(largo);
- largo=setTimeout(()=>{if(max<3&&Math.hypot(dx,dy)<40){hecho=true;mantener(max);}},1000);
-},{passive:false});
-addEventListener('touchmove',e=>{
- e.preventDefault();
- for(const t of e.changedTouches)if(t.identifier===id){dx=t.clientX-x0;dy=t.clientY-y0;}
- if(Math.hypot(dx,dy)>=40)clearTimeout(largo);
-},{passive:false});
-addEventListener('touchend',e=>{
- e.preventDefault();
- if(e.touches.length)return;
- clearTimeout(largo);
- if(!hecho){
-  if(Math.hypot(dx,dy)>=40)deslizar(max,dx,dy);
-  else if(Date.now()-t0<800)tocar(max);
- }
- max=0;
-},{passive:false});
-addEventListener('touchcancel',()=>{clearTimeout(largo);max=0;});
+
+window.addEventListener('DOMContentLoaded', async () => {
+  vibrar(150);
+  try {
+    const audio = new AudioManager();
+    try { audio.modoBocina = localStorage.getItem('aerolightning_bocina') !== '0'; } catch (e) {}
+    const haptics = new Haptics();
+    const targeting = new Targeting(audio, haptics);
+    const avion = { heading:0, altitud:50, velocidad:1, municion:20, recargando:false,
+      misiles:4, canon:6, bombas:4, torpedos:3, senuelos:3,
+      vida:100, combustible:100, avisoCombustible:false, ultimaManiobra:0 };
+
+    const MISIONES = [
+      { nombre:'Misión 1. Cazas enemigos', meta:8 },
+      { nombre:'Misión 2. Hundir el barco', meta:1 },
+      { nombre:'Misión 3. Reconocimiento', meta:5 },
+      { nombre:'Misión 4. Destruir la base', meta:1 }
+    ];
+    let desbloqueadas = Math.min(4, Math.max(1, parseInt(localStorage.getItem('aerolightning_misiones') || '1', 10)));
+    let mision = 0;
+    let estado = 'cargando', nextId = 1, bajas = 0, oleada = 1, introHandle = null;
+    let amenazasTierra = [];
+    let distanciaObjetivo = 1000, senueloHasta = 0;
+    const capas = { radar:false, antiaereas:false, cazas:false, torretas:false };
+    const record = parseInt(localStorage.getItem('aerolightning_record') || '0', 10);
+
+    function refrescarAngulos() { targeting.enemies.forEach(e => { e.angulo = e.rumbo - avion.heading; }); }
+    function enCombate() { return estado === 'combate'; }
+    function registrarManiobra() { avion.ultimaManiobra = Date.now(); }
+    function maniobroReciente() { return (Date.now() - avion.ultimaManiobra) < 900; }
+    function zonaActual() { return Math.min(oleada - 1, 2); }
+    function atenuar(ang) {
+      const lejania = Math.min(1, Math.abs(ang) / 140);
+      return { vol: 1 - 0.8 * lejania, pan: Math.max(-1, Math.min(1, ang / 90)), lejania };
+    }
+    function ladoDe(ang) { return ang < -20 ? 'izq' : (ang > 20 ? 'der' : 'fre'); }
+    function anunciarMision() {
+      hablar(MISIONES[mision].nombre + (mision < desbloqueadas ? '. Toca para despegar.' : '. Bloqueada.'));
+      vibrar(60);
+    }
+
+    function actualizarDefensa() {
+      if (avion.velocidad <= 0.5) distanciaObjetivo += 30;        // retirada
+      else distanciaObjetivo -= avion.velocidad * 16;              // avance lento
+      distanciaObjetivo = Math.max(120, Math.min(1100, distanciaObjetivo));
+      const senueloActivo = Date.now() < senueloHasta;
+      const nuevas = {
+        radar:      distanciaObjetivo < 850 && !senueloActivo,
+        antiaereas: distanciaObjetivo < 620,
+        cazas:      distanciaObjetivo < 470,
+        torretas:   distanciaObjetivo < 300
+      };
+      const nombres = { radar:'Radar enemigo activo', antiaereas:'Antiaéreas en alcance',
+                        cazas:'Cazas defensores despegando', torretas:'Torretas en alcance' };
+      Object.keys(nuevas).forEach(k => {
+        if (nuevas[k] && !capas[k]) { hablar(nombres[k]); if (k === 'radar') audio.announce('bloqueado'); vibrar(120); }
+        if (!nuevas[k] && capas[k]) hablar(nombres[k].split(' ')[0] + ' fuera de alcance');
+        capas[k] = nuevas[k];
+      });
+    }
+
+    function impactar(id, dano) {
+      const e = targeting.enemies.find(x => x.id === id); if (!e) return;
+      e.resistencia -= dano;
+      if (e.resistencia > 0) {
+        audio.effect('impacto', 0.7, Math.max(-1, Math.min(1, e.angulo / 90)));
+      } else {
+        audio.effect('explosion'); audio.announce('enemigoDestruido'); haptics.media();
+        targeting.remove(id); bajas++;
+        const nueva = 1 + Math.floor(bajas / 3);
+        if (nueva !== oleada && bajas < MISIONES[mision].meta) {
+          oleada = nueva; audio.announce('combateIniciado'); haptics.media();
+          setTimeout(() => haptics.media(), 250);
+        } else oleada = nueva;
+        if (bajas >= MISIONES[mision].meta) victoria();
+      }
+    }
+
+    function terminarMision(gano) {
+      targeting.stopPulse(); audio.stopEngine();
+      if (bajas > record) localStorage.setItem('aerolightning_record', String(bajas));
+      const esperar = () => {
+        if (audio.busy || audio.queue.length) { setTimeout(esperar, 300); return; }
+        vibrar(gano ? 1500 : 800);
+        setTimeout(() => { estado = 'reiniciar'; }, 1200);
+      };
+      esperar();
+    }
+    function victoria() {
+      estado = 'victoria';
+      if (mision + 1 < 4 && desbloqueadas < mision + 2) {
+        desbloqueadas = mision + 2;
+        localStorage.setItem('aerolightning_misiones', String(desbloqueadas));
+      }
+      audio.announce('objetivoDestruido'); audio.announce('misionCompletada');
+      terminarMision(true);
+    }
+    function derrota() {
+      estado = 'derrota'; audio.announce('emergencia'); haptics.emergencia(); terminarMision(false);
+    }
+
+    const acciones = {
+      ascender() { if (enCombate()) { avion.altitud = Math.min(avion.altitud + 10, 100); registrarManiobra(); } },
+      descender() {
+        if (!enCombate()) return;
+        avion.altitud = Math.max(avion.altitud - 10, 0); registrarManiobra();
+        if (avion.altitud === 0) aterrizarYReabastecer();
+      },
+      girar(dir) {
+        if (!enCombate()) return;
+        avion.heading = Math.max(-90, Math.min(90, avion.heading + (dir === 'derecha' ? 15 : -15)));
+        refrescarAngulos(); registrarManiobra();
+        if (dir === 'derecha') { audio.tono(500,0,0.1,0.25); audio.tono(750,0.12,0.12,0.25); }
+        else { audio.tono(750,0,0.1,0.25); audio.tono(500,0.12,0.12,0.25); }
+        vibrar(70);
+      },
+      acelerar() {
+        if (!enCombate()) return;
+        avion.velocidad = Math.min(avion.velocidad + 0.5, 3); registrarManiobra();
+        audio.tono(400,0,0.12,0.28); audio.tono(600,0.14,0.12,0.28); audio.tono(850,0.28,0.16,0.28);
+        vibrar(120);
+      },
+      frenar() {
+        if (!enCombate()) return;
+        avion.velocidad = Math.max(avion.velocidad - 0.5, 0.5); registrarManiobra();
+        audio.tono(850,0,0.12,0.28); audio.tono(600,0.14,0.12,0.28); audio.tono(400,0.28,0.18,0.28);
+        vibrar(160);
+        if (avion.velocidad <= 0.5) hablar('Retirándote');
+      },
+      disparar() {
+        if (!enCombate() || avion.recargando) return;
+        if (avion.municion <= 0) { audio.effect('sinMunicion'); return; }
+        avion.municion--; audio.effect('disparoAmetralladora'); haptics.ligera();
+        if (targeting.isAligned()) impactar(targeting.lockedId, 1);
+      },
+      misil() {
+        if (!enCombate()) return;
+        if (avion.misiles <= 0) { audio.effect('sinMunicion'); return; }
+        avion.misiles--; audio.effect('misil'); haptics.media();
+        if (targeting.lockedId !== null && targeting.isAligned()) impactar(targeting.lockedId, 99);
+      },
+      canon() {
+        if (!enCombate()) return;
+        if (avion.canon <= 0) { audio.effect('sinMunicion'); return; }
+        avion.canon--; audio.effect('impacto', 1); haptics.fuerte();
+        if (targeting.lockedId !== null) impactar(targeting.lockedId, 3);
+      },
+      bomba() {
+        if (!enCombate()) return;
+        if (avion.bombas <= 0) { audio.effect('sinMunicion'); hablar('Sin bombas'); return; }
+        avion.bombas--; audio.effect('bombardeo'); haptics.fuerte(); registrarManiobra();
+        const t = targeting.current();
+        if (t && (targeting.isAligned() || t.tipo === 'barco' || t.tipo === 'base'))
+          setTimeout(() => impactar(t.id, 6), 700);
+      },
+      torpedo() {
+        if (!enCombate()) return;
+        if (avion.torpedos <= 0) { audio.effect('sinMunicion'); hablar('Sin torpedos'); return; }
+        avion.torpedos--; haptics.media(); registrarManiobra();
+        const t = targeting.current();
+        setTimeout(() => {
+          audio.effect('torpedo'); haptics.fuerte();
+          if (t && (t.tipo === 'barco' || targeting.isAligned())) impactar(t.id, 10);
+        }, 900);
+      },
+      senuelo() {
+        if (!enCombate()) return;
+        if (avion.senuelos <= 0) { audio.effect('sinMunicion'); hablar('Sin señuelos'); return; }
+        avion.senuelos--; audio.effect('senuelo'); vibrar(200); registrarManiobra();
+        senueloHasta = Date.now() + 12000;
+        targeting.enemies.forEach(e => { e.distancia += 90; e.avisado = false; });
+        hablar('Señuelo lanzado. Radar cegado.');
+      },
+      recargar() {
+        if (!enCombate() || avion.recargando) return;
+        avion.recargando = true; audio.effect('recarga');
+        setTimeout(() => { avion.municion = 20; avion.recargando = false; }, 900);
+      },
+      cambiarObjetivo() { if (enCombate()) targeting.cycle(); },
+      alternarBocina() { audio.alternarBocina(); haptics.media(); }
+    };
+
+    class Gestos {
+      constructor(el) {
+        this.sx = 0; this.sy = 0; this.lx = 0; this.ly = 0;
+        this.max = 1; this.lastTap = 0; this.lp = null; this.lpDone = false;
+        el.addEventListener('touchstart', e => this.start(e), { passive: true });
+        el.addEventListener('touchmove', e => this.move(e), { passive: true });
+        el.addEventListener('touchend', e => this.end(e), { passive: true });
+      }
+      start(e) {
+        audio.resume();
+        if (e.touches.length === 1) {
+          this.sx = this.lx = e.touches[0].clientX;
+          this.sy = this.ly = e.touches[0].clientY;
+          this.max = 1; this.lpDone = false;
+          clearTimeout(this.lp);
+          this.lp = setTimeout(() => { this.lpDone = true; acciones.bomba(); }, 600);
+        } else {
+          this.max = Math.max(this.max, e.touches.length);
+          clearTimeout(this.lp);
+          if (e.touches.length === 2 && !this.lpDone)
+            this.lp = setTimeout(() => { this.lpDone = true; acciones.torpedo(); }, 600);
+        }
+        if (estado === 'aterrizado') despegarDeNuevo();
+        else if (estado === 'reiniciar') location.reload();
+      }
+      move(e) {
+        this.lx = e.touches[0].clientX; this.ly = e.touches[0].clientY;
+        if (Math.abs(this.lx - this.sx) > 15 || Math.abs(this.ly - this.sy) > 15) clearTimeout(this.lp);
+      }
+      end(e) {
+        if (e.touches.length > 0) return;
+        clearTimeout(this.lp);
+        if (this.lpDone) return;
+        const dx = this.lx - this.sx, dy = this.ly - this.sy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (estado === 'esperando') {
+          if (dist >= 40 && Math.abs(dx) > Math.abs(dy)) {
+            mision = Math.max(0, Math.min(3, mision + (dx > 0 ? 1 : -1)));
+            anunciarMision();
+          } else if (dist < 40) {
+            if (mision < desbloqueadas) iniciarMision();
+            else { audio.tono(200,0,0.25,0.3); hablar('Misión bloqueada. Completa la anterior.'); }
+          }
+          return;
+        }
+
+        if (dist < 40) {
+          if (this.max >= 4) { acciones.senuelo(); return; }
+          if (this.max === 3) { acciones.canon(); return; }
+          if (this.max === 2) { acciones.cambiarObjetivo(); return; }
+          this.tap(); return;
+        }
+        if (this.max >= 4) { acciones.alternarBocina(); return; }
+        if (this.max === 3) { if (dy < 0) acciones.recargar(); return; }
+        if (this.max === 2) { if (dy < 0) acciones.acelerar(); else acciones.frenar(); return; }
+        if (Math.abs(dx) > Math.abs(dy)) acciones.girar(dx > 0 ? 'derecha' : 'izquierda');
+        else if (dy < 0) acciones.ascender(); else acciones.descender();
+      }
+      tap() {
+        const now = Date.now();
+        if (now - this.lastTap < 300) { this.lastTap = 0; acciones.misil(); return; }
+        this.lastTap = now;
+        setTimeout(() => { if (this.lastTap && Date.now() - this.lastTap >= 300) { this.lastTap = 0; acciones.disparar(); } }, 320);
+      }
+    }
+
+    function generarAmenazasTierra() {
+      amenazasTierra = [];
+      for (let i = 0; i < 3; i++)
+        amenazasTierra.push({ tipo: i % 2 === 0 ? 'torreta' : 'bateriaAntiaerea',
+                              rumbo: Math.floor(Math.random() * 161) - 80 });
+    }
+
+    function iniciarMision() {
+      estado = 'despegando'; audio.stopAeropuerto();
+      if (introHandle) { try { introHandle.source.stop(); } catch (e) {} }
+      generarAmenazasTierra();
+      distanciaObjetivo = 1000;
+      Object.keys(capas).forEach(k => capas[k] = false);
+      hablar(MISIONES[mision].nombre);
+      audio.announce('despegue'); audio.startEngine(); audio.startMusic();
+      setTimeout(() => { estado = 'combate'; audio.announce('combateIniciado'); oleadas(); }, 3000);
+    }
+
+    function aterrizarYReabastecer() {
+      estado = 'aterrizado'; targeting.limpiar(); audio.stopEngine();
+      avion.combustible = 100; avion.avisoCombustible = false; avion.altitud = 0;
+      avion.bombas = 4; avion.torpedos = 3; avion.senuelos = 3; avion.misiles = 4;
+      audio.announce('aterrizaje'); audio.effect('recarga'); haptics.media();
+    }
+    function despegarDeNuevo() {
+      estado = 'despegando'; avion.altitud = 50;
+      audio.announce('despegue'); audio.startEngine();
+      setTimeout(() => { estado = 'combate'; audio.announce('combateIniciado'); }, 2500);
+    }
+
+    function crearEnemigo() {
+      const rumbo = Math.floor(Math.random() * 181) - 90;
+      let e;
+      if (mision === 1) {
+        if (targeting.enemies.some(x => x.tipo === 'barco')) return;
+        e = { id: nextId++, rumbo: 0, angulo: -avion.heading, distancia: 420,
+              tipo: 'barco', resistencia: 14, peligro: 3, avisado: false };
+      } else if (mision === 3) {
+        if (targeting.enemies.some(x => x.tipo === 'base')) return;
+        e = { id: nextId++, rumbo: 0, angulo: -avion.heading, distancia: 450,
+              tipo: 'base', resistencia: 20, peligro: 3, avisado: false };
+      } else if (mision === 2) {
+        e = { id: nextId++, rumbo, angulo: rumbo - avion.heading,
+              distancia: 380 + Math.random() * 100, tipo: 'reconocimiento',
+              resistencia: 1, peligro: 1, avisado: false };
+      } else {
+        const zona = zonaActual();
+        const esBombardero = Math.random() < [0.25, 0.4, 0.55][zona];
+        e = { id: nextId++, rumbo, angulo: rumbo - avion.heading,
+              distancia: 380 + Math.random() * 100,
+              tipo: esBombardero ? 'bombardero' : 'caza',
+              resistencia: esBombardero ? (zona === 2 ? 5 : 4) : 2,
+              peligro: esBombardero ? 2 : 1, avisado: false };
+      }
+      targeting.add(e);
+    }
+
+    function oleadas() {
+      const programarAparicion = () => {
+        setTimeout(() => {
+          if (enCombate() && (mision === 0 || capas.cazas || mision === 2)) {
+            const maxActivos = Math.min(2 + Math.floor(oleada / 2), 4);
+            if (targeting.enemies.length < maxActivos) crearEnemigo();
+          }
+          if (estado !== 'victoria' && estado !== 'derrota' && estado !== 'reiniciar') programarAparicion();
+        }, 7000);
+      };
+      programarAparicion();
+      if (mision === 1 || mision === 3) crearEnemigo();
+
+      setInterval(() => {
+        if (!enCombate()) return;
+        actualizarDefensa();
+
+        avion.combustible = Math.max(0, avion.combustible - (0.25 + avion.velocidad * 0.2));
+        if (avion.combustible <= 20 && !avion.avisoCombustible) {
+          avion.avisoCombustible = true; haptics.media();
+          setTimeout(() => haptics.media(), 300);
+        }
+        if (avion.combustible <= 0) { derrota(); return; }
+
+        const velocidadOleada = 1 + oleada * 0.1;
+        targeting.enemies.slice().forEach(e => {
+          if (e.tipo !== 'barco' && e.tipo !== 'base')
+            e.distancia = Math.max(0, e.distancia - 9 * avion.velocidad * velocidadOleada);
+          if (e.distancia < 150 && !e.avisado) { e.avisado = true; audio.announce('bloqueado'); haptics.fuerte(); }
+          if (e.distancia < 150 && e.distancia > 0 && e.tipo !== 'reconocimiento') {
+            const at = atenuar(e.angulo);
+            audio.cueDireccion(ladoDe(e.angulo));
+            const esquivado = maniobroReciente() && Math.random() < 0.6;
+            if (!esquivado) {
+              audio.effect('disparoEnemigo', 0.8 * at.vol, at.pan, at.lejania);
+              avion.vida = Math.max(0, avion.vida - (3 + oleada)); haptics.ligera();
+            } else audio.effect('disparoEnemigo', 0.35 * at.vol, at.pan, Math.min(1, at.lejania + 0.6));
+          }
+          if (e.distancia <= 0 && e.tipo !== 'barco' && e.tipo !== 'base') {
+            avion.vida = Math.max(0, avion.vida - (12 + oleada * 2));
+            audio.effect('explosion'); audio.announce('emergencia'); haptics.fuerte();
+            targeting.remove(e.id);
+          }
+        });
+        if (avion.vida <= 0 && enCombate()) derrota();
+      }, 1000);
+
+      const programarFuegoTierra = () => {
+        setTimeout(() => {
+          const capaActiva = capas.antiaereas || capas.torretas;
+          if (enCombate() && capaActiva && amenazasTierra.length) {
+            const candidatas = amenazasTierra.filter(a =>
+              (a.tipo === 'bateriaAntiaerea' && capas.antiaereas) ||
+              (a.tipo === 'torreta' && capas.torretas));
+            if (candidatas.length) {
+              const am = candidatas[Math.floor(Math.random() * candidatas.length)];
+              const ang = am.rumbo - avion.heading;
+              const at = atenuar(ang);
+              audio.effect(am.tipo, 0.9 * at.vol, at.pan, at.lejania);
+              audio.cueDireccion(ladoDe(ang));
+              const prob = Math.min(0.25 + oleada * 0.06, 0.55) * (1 - 0.6 * at.lejania);
+              if (Math.random() < prob) {
+                const esquivado = maniobroReciente() && Math.random() < 0.5;
+                if (!esquivado) {
+                  avion.vida = Math.max(0, avion.vida - (4 + oleada));
+                  haptics.media(); audio.announce('emergencia');
+                  if (avion.vida <= 0) derrota();
+                }
+              }
+            }
+          }
+          if (estado !== 'victoria' && estado !== 'derrota' && estado !== 'reiniciar') programarFuegoTierra();
+        }, 9000);
+      };
+      programarFuegoTierra();
+    }
+
+    await audio.loadAll();
+    vibrar(150);
+    new Gestos(document.body);
+    introHandle = audio.play('instrucciones', { bus: 'voice' });
+    estado = 'esperando';
+    vibrar(400);
+    const introDur = (introHandle && introHandle.source.buffer) ? introHandle.source.buffer.duration * 1000 : 0;
+    setTimeout(() => { if (estado === 'esperando') { audio.startAeropuerto(); anunciarMision(); } }, introDur);
+  } catch (e) {
+    vibrar(3000);
+  }
+});
 </script>
 </body>
 </html>
